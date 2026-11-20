@@ -252,6 +252,46 @@ def _cloud_only(monkeypatch, app, spoken):
     monkeypatch.setattr(T, "available", lambda: True)
     monkeypatch.setattr(T, "speak", speak)
     app.state.cloud_tts["down_until"] = 0.0
+    app.state.cloud_tts["azure_down_until"] = 0.0
+
+
+class _EdgeSpeaks:
+    """edge_tts.Communicate when Microsoft lets it through."""
+    calls = 0
+
+    def __init__(self, text, voice):
+        type(self).calls += 1
+        self.voice = voice
+
+    async def stream(self):
+        yield {"type": "audio", "data": b"ID3edge"}
+
+
+def test_azure_refusing_tries_edge_tts_before_the_local_voices(client, app, std_headers,
+                                                              monkeypatch):
+    """Credits spent or a dead key: edge-tts reaches the same voice, so the
+    chosen Raquel is still Raquel, not Helia or the male piper voice."""
+    from suni.web import server as S
+    spoken = []
+    _cloud_only(monkeypatch, app, spoken)
+    sent = _azure(monkeypatch, (401, b""))
+    _EdgeSpeaks.calls = 0
+    monkeypatch.setattr(S.edge_tts, "Communicate", _EdgeSpeaks)
+    try:
+        for t in ("Um.", "Dois."):
+            r = client.post("/api/tts", json={"text": t}, headers=std_headers)
+            assert r.status_code == 200 and r.content == b"ID3edge"
+        assert len(sent) == 1, "a refusing Azure was paid for on every sentence"
+        assert _EdgeSpeaks.calls == 2
+        assert spoken == [], "fell to the local voice though edge-tts worked"
+        assert app.state.cloud_tts["down_until"] == 0.0
+        # Azure gets another chance once its own pause is over.
+        app.state.cloud_tts["azure_down_until"] = 0.0
+        client.post("/api/tts", json={"text": "Três."}, headers=std_headers)
+        assert len(sent) == 2
+    finally:
+        app.state.cloud_tts["down_until"] = 0.0
+        app.state.cloud_tts["azure_down_until"] = 0.0
 
 
 def test_a_refused_cloud_voice_falls_back_to_the_local_one(client, app, std_headers,
@@ -395,9 +435,11 @@ def test_azure_refusing_falls_back_and_never_logs_the_key(client, app, std_heade
         r = client.post("/api/tts", json={"text": "Olá."}, headers=std_headers)
         assert r.status_code == 200 and r.headers["content-type"] == "audio/wav"
         assert app.state.cloud_tts["down_until"] > 0, "refused Azure retried every sentence"
+        assert _Refused.calls == 1, "edge-tts was not tried after Azure refused"
         assert "k-test" not in caplog.text
     finally:
         app.state.cloud_tts["down_until"] = 0.0
+        app.state.cloud_tts["azure_down_until"] = 0.0
 
 
 def test_azure_is_off_until_both_values_are_set(monkeypatch):

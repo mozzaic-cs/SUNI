@@ -38,7 +38,7 @@ python-dotenv==1.2.1
 PyYAML==6.0.3
 
 # Voice (text-to-speech)
-edge-tts==7.2.8
+edge-tts==7.3.1
 elevenlabs==2.75.0
 
 # Files, documents & images (uploads, PDF/DOCX/XLSX/PPTX, email files)

@@ -2781,7 +2781,11 @@ def create_app() -> FastAPI:
     # When the cloud voice refuses (Microsoft has answered 403 to every request
     # from this machine for hours at a time), skip it for a while instead of
     # paying the failed round trip before every sentence of every reply.
-    _cloud_tts = {"down_until": 0.0}
+    # down_until: both cloud routes failed, use the local voices for a while.
+    # azure_down_until: Azure alone refused (spent credits, a dead key), so
+    # edge-tts goes first for a while instead of paying for Azure's refusal
+    # on every sentence.
+    _cloud_tts = {"down_until": 0.0, "azure_down_until": 0.0}
     app.state.cloud_tts = _cloud_tts
     _CLOUD_TTS_RETRY_S = 300
     # ElevenLabs is benched on its own: an exhausted free month must not take
@@ -2946,11 +2950,18 @@ def create_app() -> FastAPI:
         if time.monotonic() >= _cloud_tts["down_until"]:
             try:
                 # The official, keyed route to the same voices when it is
-                # set up; edge-tts (unofficial, refused with 403 for days at a
-                # time) only when it is not.
-                if _azure.configured():
-                    _mp3 = await _azure.speak(clean, voice)
-                    return Response(content=_mp3, media_type="audio/mpeg")
+                # set up. If Azure refuses (credits spent, a wrong key),
+                # edge-tts (unofficial, refused with 403 for days at a time)
+                # is tried next: the same voice, so Raquel stays Raquel.
+                if _azure.configured() and time.monotonic() >= _cloud_tts["azure_down_until"]:
+                    try:
+                        _mp3 = await _azure.speak(clean, voice)
+                        return Response(content=_mp3, media_type="audio/mpeg")
+                    except Exception as exc:      # noqa: BLE001
+                        _cloud_tts["azure_down_until"] = time.monotonic() + _CLOUD_TTS_RETRY_S
+                        _log.warning("[TTS] Azure Speech failed for %s (%s) — trying edge-tts; "
+                                     "Azure again in %ds", voice, str(exc)[:160],
+                                     _CLOUD_TTS_RETRY_S)
                 buf = io.BytesIO()
                 communicate = edge_tts.Communicate(clean, voice)
                 async with asyncio.timeout(15):
