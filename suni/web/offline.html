@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>SUNI</title>
+<!-- Served by the service worker (sw.js) when SUNI cannot be reached, so it
+     must stand alone: no server, no fonts or scripts from anywhere. -->
+<style>
+  html,body{height:100%;margin:0}
+  body{background:#000;color:#cfefff;display:flex;align-items:center;justify-content:center;
+       font:14px/1.55 "DM Mono",ui-monospace,Consolas,monospace;padding:16px;box-sizing:border-box;
+       background:radial-gradient(ellipse at 50% 40%,rgba(0,212,255,.10),transparent 60%),#000}
+  main{max-width:440px;text-align:center}
+  .ring{width:88px;height:88px;margin:0 auto 28px;border-radius:50%;
+        border:1px solid rgba(0,212,255,.55);
+        box-shadow:0 0 30px rgba(0,212,255,.35),inset 0 0 22px rgba(0,212,255,.25);
+        animation:breathe 3.2s ease-in-out infinite}
+  h1{font:800 22px/1.2 Syne,"Segoe UI",system-ui,sans-serif;letter-spacing:.32em;
+     margin:0 0 14px;color:#e8f9ff;text-shadow:0 0 14px rgba(0,212,255,.6)}
+  p{margin:0 0 10px;color:#a9c4d4}
+  .sub{font-size:12px;color:#6f8696;margin-top:18px}
+  @keyframes breathe{0%,100%{opacity:.45;transform:scale(.96)}50%{opacity:1;transform:scale(1)}}
+  @media (prefers-reduced-motion:reduce){.ring{animation:none}}
+</style>
+</head>
+<body>
+<main>
+  <div class="ring" aria-hidden="true"></div>
+  <h1>SUNI</h1>
+  <p id="m1">SUNI is restarting or offline.</p>
+  <p id="m2">This page will open by itself when she is back.</p>
+  <p class="sub" id="m3" role="status" aria-live="polite"></p>
+</main>
+<script>
+(function () {
+  var T = {
+    en: { m1: 'SUNI is restarting or offline.',
+          m2: 'This page will open by itself when she is back.',
+          w:  'Waiting {s}' },
+    pt: { m1: 'A SUNI está a reiniciar ou desligada.',
+          m2: 'Esta página abre sozinha quando ela voltar.',
+          w:  'À espera há {s}' }
+  };
+  var l = '';
+  try { l = localStorage.getItem('suni.lang') || ''; } catch (e) {}
+  if (!l) l = navigator.language || 'en';
+  l = String(l).toLowerCase().indexOf('pt') === 0 ? 'pt' : 'en';
+  document.documentElement.lang = l === 'pt' ? 'pt-PT' : 'en';
+  document.getElementById('m1').textContent = T[l].m1;
+  document.getElementById('m2').textContent = T[l].m2;
+
+  var t0 = Date.now();
+  function tick() {
+    var s = Math.round((Date.now() - t0) / 1000);
+    var txt = s < 60 ? s + ' s' : Math.floor(s / 60) + ' min ' + (s % 60) + ' s';
+    document.getElementById('m3').textContent = T[l].w.replace('{s}', txt);
+  }
+  function check() {
+    fetch('/api/alive', { cache: 'no-store' })
+      .then(function (r) { if (r.ok) location.reload(); else setTimeout(check, 3000); })
+      .catch(function () { setTimeout(check, 3000); });
+  }
+  tick(); setInterval(tick, 1000);
+  setTimeout(check, 3000);
+})();
+</script>
+</body>
+</html>

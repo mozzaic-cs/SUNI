@@ -110,6 +110,24 @@ def mark_planned_stop(reason: str = "planned restart") -> None:
     _log.info("[RUNSTATE] planned stop noted (%s)", reason)
 
 
+def planned_stop_pending() -> bool:
+    """Has THIS run announced a stop that has not happened yet?
+
+    Read by the public /api/alive so open pages can say "restarting" before the
+    connection drops rather than "connection lost" after. Same grace window as
+    the next start's check: a marker older than that is a stop that never came.
+    """
+    marker = _read().get("planned_stop_at")
+    if not marker:
+        return False
+    try:
+        age = (datetime.now(timezone.utc)
+               - datetime.fromisoformat(marker)).total_seconds()
+    except Exception:
+        return False
+    return 0 <= age <= _PLANNED_GRACE_S
+
+
 def _was_planned(prev: dict) -> bool:
     """Did a planned-stop marker actually precede this death?"""
     marker = prev.get("planned_stop_at")

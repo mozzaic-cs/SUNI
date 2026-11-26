@@ -3078,6 +3078,43 @@ def create_app() -> FastAPI:
             content=(Path(__file__).parent / "approval_ui.js").read_text(encoding="utf-8"),
             media_type="application/javascript; charset=utf-8")
 
+    # ── "SUNI is restarting" ────────────────────────────────────────────────
+    # While SUNI is down nothing listens on her port, so no server can say so.
+    # The pages say it themselves: status.js polls /api/alive and shows a
+    # banner when it stops answering; sw.js keeps offline.html for a visit
+    # that finds her down. A stand-in listener on the port was rejected:
+    # start_suni.bat reads a taken port as "already running" and would never
+    # start her again.
+    _WEB_DIR = Path(__file__).parent
+
+    @app.get("/api/alive", include_in_schema=False)
+    async def alive():
+        """Public and cheap. Says only whether a planned stop is coming, never
+        why: the reason is for the admin, not for whoever can reach the port."""
+        from .. import runstate as _rs
+        return JSONResponse({"ok": True, "restarting": _rs.planned_stop_pending()},
+                            headers={"Cache-Control": "no-store"})
+
+    @app.get("/status.js", include_in_schema=False)
+    async def status_js():
+        return Response(content=(_WEB_DIR / "status.js").read_text(encoding="utf-8"),
+                        media_type="application/javascript; charset=utf-8",
+                        headers={"Cache-Control": "no-store, must-revalidate"})
+
+    @app.get("/sw.js", include_in_schema=False)
+    async def service_worker():
+        # Served from the root so its scope covers every page.
+        return Response(content=(_WEB_DIR / "sw.js").read_text(encoding="utf-8"),
+                        media_type="application/javascript; charset=utf-8",
+                        headers={"Cache-Control": "no-cache",
+                                 "Service-Worker-Allowed": "/"})
+
+    @app.get("/offline.html", include_in_schema=False)
+    async def offline_page():
+        return Response(content=(_WEB_DIR / "offline.html").read_text(encoding="utf-8"),
+                        media_type="text/html; charset=utf-8",
+                        headers={"Cache-Control": "no-cache"})
+
     @app.get("/overlay.js")
     async def overlay_js():
         """The private add-on's script for the built-in pages (suni/overlay.py).
