@@ -219,8 +219,12 @@ def test_a_new_day_s_log_is_news_not_history(tmp_path, monkeypatch):
     monkeypatch.setattr(scan, "log_paths", lambda: list(paths))
     monkeypatch.setattr(D, "run", _Diag().run)
     scan.scan()
-    today = tmp_path / "suni_2026-11-10.log"
-    today.write_text("2026-11-10 00:05:00 | ERROR   | [MAIL] login failed\n", encoding="utf-8")
+    # Today's date, not a fixed one: a fixed date ages past the 7 quiet days
+    # that resolve an error, and the test then fails by the calendar alone.
+    import datetime as _dt
+    day = _dt.date.today().isoformat()
+    today = tmp_path / f"suni_{day}.log"
+    today.write_text(f"{day} 00:05:00 | ERROR   | [MAIL] login failed\n", encoding="utf-8")
     paths.append(today)
     scan.scan()
     assert _one("error")["state"] == "open"
