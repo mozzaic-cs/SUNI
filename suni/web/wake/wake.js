@@ -64,6 +64,8 @@
       '#suni-wake.heard{border-color:#8fb4ff;color:#fff}' +
       '@keyframes suniWakePulse{0%{box-shadow:0 0 0 0 rgba(79,209,165,.55)}70%,100%{box-shadow:0 0 0 7px rgba(79,209,165,0)}}' +
       '@media (prefers-reduced-motion:reduce){#suni-wake[data-state=on] .dot{animation:none}}' +
+      // A phone has no spare corner: the dot alone (its name stays in aria-label and title).
+      '@media (max-width:600px){#suni-wake{left:4px;bottom:4px;padding:5px}#suni-wake .lbl{display:none}}' +
       '@media print{#suni-wake{display:none}}';
     document.head.appendChild(s);
   }
@@ -73,6 +75,7 @@
     if (!pill) return;
     pill.dataset.state = state;
     label.textContent = text || tr(state);
+    pill.setAttribute('aria-label', label.textContent);
     pill.title = tr(state === 'on' || state === 'tap' ? 'tipOn' : 'tipOff');
     pill.setAttribute('aria-pressed', state === 'off' || state === 'err' ? 'false' : 'true');
   }
