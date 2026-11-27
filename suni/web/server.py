@@ -3115,6 +3115,18 @@ def create_app() -> FastAPI:
                         media_type="text/html; charset=utf-8",
                         headers={"Cache-Control": "no-cache"})
 
+    # "hey SUNI": the listener's code is public and does nothing on its own;
+    # the model and its config route come from the private add-on, if any.
+    _WAKE_FILES = ("wake.js", "wake-worklet.js", "wake-worker.js")
+
+    @app.get("/wake/{name}", include_in_schema=False)
+    async def wake_file(name: str):
+        if name not in _WAKE_FILES:
+            raise HTTPException(status_code=404)
+        return Response(content=(_WEB_DIR / "wake" / name).read_text(encoding="utf-8"),
+                        media_type="application/javascript; charset=utf-8",
+                        headers={"Cache-Control": "no-cache"})
+
     @app.get("/overlay.js")
     async def overlay_js():
         """The private add-on's script for the built-in pages (suni/overlay.py).

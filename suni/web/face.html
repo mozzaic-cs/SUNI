@@ -3193,6 +3193,8 @@ function _ttsSetPaused(on) {
 function _ttsSpeaking() {
   return !!audioEl.src && !audioEl.ended && (audioEl.currentTime > 0 || !audioEl.paused);
 }
+// "hey SUNI" (wake/wake.js) must not hear her own voice.
+window.suniWakeBusy = _ttsSpeaking;
 
 ttsPauseBtn.addEventListener('click', async () => {
   if (_ttsPaused) {
@@ -5856,6 +5858,7 @@ document.getElementById('orb-modal-save').addEventListener('click', async () => 
 </script>
 <!-- The private add-on's script, if this instance has one (suni/overlay.py). -->
 <script src="/status.js" defer></script>
+<script src="/wake/wake.js" defer></script>
 <script src="/overlay.js" defer></script>
 </body>
 </html>

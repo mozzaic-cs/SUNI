@@ -1223,6 +1223,8 @@ function _finalMsg(wrap, full) {
 //  TTS
 // ══════════════════════════════════════════════════════════════════
 const _audioEl  = document.getElementById('tts-audio');
+// "hey SUNI" (wake/wake.js) must not hear her own voice.
+window.suniWakeBusy = () => !!_audioEl.src && !_audioEl.ended && !_audioEl.paused;
 const _ttsBtn   = document.getElementById('tts-btn');
 const _ttsQueue = [];
 let _ttsBusy = false, _ttsOn = false, _ttsGen = 0, _ttsFirst = true, _ttsResolve = null;
@@ -2091,6 +2093,7 @@ window.addEventListener('load', () => { _setupMarked(); init(); });
 </script>
 <!-- The private add-on's script, if this instance has one (suni/overlay.py). -->
 <script src="/status.js" defer></script>
+<script src="/wake/wake.js" defer></script>
 <script src="/overlay.js" defer></script>
 </body>
 </html>
