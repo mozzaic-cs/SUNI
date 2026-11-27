@@ -41,6 +41,19 @@
     return String(l).toLowerCase().indexOf('pt') === 0 ? 'pt' : 'en';
   }
   function tr(k) { return T[lang()][k]; }
+  // SUNI's API wants the page's bearer token, not a cookie: use the page's own
+  // _apiFetch (it also refreshes an expired token), else send the token here.
+  function authFetch(url) {
+    if (typeof window._apiFetch === 'function') return window._apiFetch(url, { cache: 'no-store' });
+    var tok = '';
+    try { tok = localStorage.getItem('suni_jwt') || ''; } catch (e) {}
+    return fetch(url, { cache: 'no-store', headers: tok ? { Authorization: 'Bearer ' + tok } : {} });
+  }
+  async function modelBytes(url) {
+    var r = await authFetch(url);
+    if (!r.ok) throw new Error('model ' + url + ': HTTP ' + r.status);
+    return r.arrayBuffer();
+  }
   function wanted() { try { return localStorage.getItem(KEY) === 'on'; } catch (e) { return false; } }
   function remember(on) { try { if (on) localStorage.setItem(KEY, 'on'); else localStorage.removeItem(KEY); } catch (e) {} }
 
@@ -151,7 +164,8 @@
       var ch = new MessageChannel();
       tap.port.postMessage({ port: ch.port1 }, [ch.port1]);
       worker = new Worker('/wake/wake-worker.js');
-      var abs = function (u) { return new URL(u, location.href).href; };
+      // The Worker cannot sign requests, so the page fetches the models for it.
+      var bytes = await Promise.all([modelBytes(cfg.models.mel), modelBytes(cfg.models.emb), modelBytes(cfg.models.word)]);
       await new Promise(function (resolve, reject) {
         worker.onmessage = function (e) {
           var m = e.data || {};
@@ -164,8 +178,8 @@
           }
         };
         worker.postMessage({ type: 'init', threshold: cfg.threshold,
-          models: { mel: abs(cfg.models.mel), emb: abs(cfg.models.emb), word: abs(cfg.models.word) },
-          port: ch.port2 }, [ch.port2]);
+          models: { mel: bytes[0], emb: bytes[1], word: bytes[2] },
+          port: ch.port2 }, [ch.port2].concat(bytes));
       });
       paused = null;
       poll = setInterval(tick, 250);
@@ -209,7 +223,7 @@
     if (!window.AudioWorkletNode || !navigator.mediaDevices || !window.Worker || !window.isSecureContext) return;
     if (!document.getElementById('mic-btn') && typeof window.suniWakeAction !== 'function') return;
     try {
-      var r = await fetch('/api/wakeword', { credentials: 'same-origin', cache: 'no-store' });
+      var r = await authFetch('/api/wakeword');
       if (!r.ok) return;                                  // no add-on, no model, no pill
       cfg = await r.json();
       if (!cfg || !cfg.models) return;

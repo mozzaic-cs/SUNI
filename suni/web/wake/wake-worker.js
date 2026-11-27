@@ -29,8 +29,9 @@ let raw, melBuf, embBuf, frames, cooldown;
 let threshold = 0.5, paused = false;
 let busyMs = 0, statFrames = 0, statPeak = 0;
 
-async function session(url) {
-  return ort.InferenceSession.create(url, { executionProviders: ['wasm'] });
+async function session(src) {                    // a URL, or the model's bytes
+  return ort.InferenceSession.create(typeof src === 'string' ? src : new Uint8Array(src),
+                                     { executionProviders: ['wasm'] });
 }
 
 async function runMel(samples) {
