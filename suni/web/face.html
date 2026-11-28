@@ -1235,13 +1235,23 @@ function audioLevel(){
 const MOUTH = { y:-0.567, w:0.19, z:0.64, jaw:0.21, lip:0.018, up:0.008,
                 wide:0.42, push:0.07, gap:1.6, dbg:0 };
 window.MOUTH = MOUTH;
+/* The eye openings' shape (socketDeform in the shader). lo lifts the lower
+   lid, up lowers the upper one, tilt raises the outer corners, fall is how far
+   down the cheek (or up the brow) the movement fades. sym mirrors the lower
+   lid on the upper, raise lifts both corners; corner (0..1) rebuilds the inner
+   end as the outer one reflected, tip is how far toward the nose it reaches.
+   Live: SOCKET.tip = 0.135. */
+const SOCKET = { on:1, lo:0.0, up:0.0, tilt:0.0, fall:0.06, sym:1, raise:0.035, corner:1, tip:0.128 };
+window.SOCKET = SOCKET;
 const _mouthLocs = { wire:null, solid:null };
 let mouthWide = 0, mouthFV = 0, _mouthFreeze = null;
 function _mouthUniforms(pr){
   return { A:gl.getUniformLocation(pr,'u_mA'), B:gl.getUniformLocation(pr,'u_mB'),
            open:gl.getUniformLocation(pr,'u_mOpen'), wide:gl.getUniformLocation(pr,'u_mWide'),
            fx:gl.getUniformLocation(pr,'u_mFx'),
-           gA:gl.getUniformLocation(pr,'u_gA'), gB:gl.getUniformLocation(pr,'u_gB') };
+           gA:gl.getUniformLocation(pr,'u_gA'), gB:gl.getUniformLocation(pr,'u_gB'),
+           skC:gl.getUniformLocation(pr,'u_skC'), skA:gl.getUniformLocation(pr,'u_skA'),
+           skS:gl.getUniformLocation(pr,'u_skS'), skI:gl.getUniformLocation(pr,'u_skI') };
 }
 function _mouthSet(L){
   if (!L) return;
@@ -1250,6 +1260,13 @@ function _mouthSet(L){
   gl.uniform4f(L.A, MOUTH.y, MOUTH.w, MOUTH.lip, MOUTH.up);
   gl.uniform4f(L.B, MOUTH.wide, MOUTH.push, MOUTH.z, _mouthFreeze ? (_mouthFreeze[2] || 0) : mouthFV);
   gl.uniform1f(L.open, o); gl.uniform1f(L.wide, w);
+  if (L.skC) {
+    const on = (SOCKET.on && eyeBaseL) ? 1 : 0;
+    gl.uniform4f(L.skC, on ? Math.abs(eyeBaseL[0]) : 0, on ? eyeBaseL[1] : 0, on ? eyeBaseL[2] : 0, on);
+    gl.uniform4f(L.skA, SOCKET.lo, SOCKET.up, SOCKET.tilt, SOCKET.fall);
+    if (L.skS) gl.uniform4f(L.skS, SOCKET.sym, SOCKET.raise, 0, 0);
+    if (L.skI) gl.uniform4f(L.skI, SOCKET.corner, SOCKET.tip, 0.02, 0);
+  }
   /* The crease line where the lips meet fades in and out over ~0.3s: judged
      per frame it snapped fully on between two frames. */
   const now = performance.now(), cdt = Math.min(0.1, (now - (_mouthSet.t || now)) / 1000);
@@ -1484,13 +1501,139 @@ vec3 mouthDeform(vec3 p, out float gap, out float region, out float restDy){
   region = fr * max(max(lipLo, lipUp) * hx, corner);
   return q;
 }
+/* ── The eye openings ────────────────────────────────────────────────────
+   The opening belongs to the head mesh, and the eyeball sits well behind it
+   (measured: the rim is 0.10 in front of the ball's face, and the ball is
+   bigger than the hole in both directions), so what shows of the eye is
+   exactly the hole's shape. The mesh's lower rim sits 0.094 under the eye
+   centre while the iris ends ~0.06 under it: the strip of white below the
+   iris was that gap. Moving the rim is the honest fix; painting a lid over
+   the ball (u_lid) was tried and made the eyeball look shrunken.
+   Measured opening, relative to the eye centre (x outward): inner corner
+   -0.106, outer +0.167, lower rim -0.094, upper rim +0.074.
+   u_skC = (eye centre |x|, y, z, on)
+   u_skA = (lower lid lift, upper lid drop, outer-corner lift, falloff)
+   The lids move most mid-opening and not at all at the corners, so lifting
+   the lower lid flattens its curve: a longer, almond opening rather than a
+   smaller round one. */
+uniform vec4 u_skC, u_skA, u_skS, u_skI;
+/* u_skS = (symmetry 0..1, corner raise, unused, unused). The lids measured
+   against the straight line between the corners (inner -0.106,-0.036; outer
+   +0.167,-0.017), as 4th-order fits in u (max error 0.006): the upper arches
+   0.099 above it, the lower dips only 0.067 below, flatter, with its low point
+   further out. Symmetry rebuilds the lower lid as the upper one mirrored. The
+   iris sits high against that line (its centre ~0.04 above it), so a straight
+   mirror shows MORE white below; raising the corners puts the mirror line
+   through the iris instead. The upper lid keeps its peak; its corners rise. */
+float skUp(float u){ u = clamp(u, -1.0, 1.0); return (((-0.0465*u - 0.0044)*u - 0.0333)*u - 0.0053)*u + 0.0988; }
+float skLo(float u){ u = clamp(u, -1.0, 1.0); return ((( 0.0336*u - 0.0010)*u + 0.0294)*u - 0.0008)*u - 0.0658; }
+/* u_skI = (inner corner on 0..1, tip distance from the eye centre toward the
+   nose, mirror axis, unused). The mesh ends the opening on the nose side in a
+   blunt, rounded cap (rim x -0.116, y -0.036..-0.010) where the outer side
+   closes in a small smooth point. The inner half is rebuilt as the OUTER half
+   reflected across the iris column (axis x 0.02) and scaled to end at the
+   tip: same corner shape both ends, lids symmetric about the mirror line, the
+   corner's tilt kept (inner end lower, like a real eye). Squeezing the cap
+   toward one height was tried 2026-11-28: it made a beak, a step, a spike.
+   Each column moves as a whole: the rim's own heights (rimUp/rimLo, the
+   mesh's inner rim, measured from persona_b.obj) map onto the reflected
+   outer lids (outUp/outLo: the outer rim after the symmetry pass above, for
+   raise 0.035, relative to the corner line). Regenerate them if the mesh or
+   raise changes. Skin past a lid follows it and fades over u_skA.w. */
+float rimUp(float x){
+  if (x < -0.1057) return mix(-0.0096, 0.0164, (x + 0.1160) / 0.0103);
+  if (x < -0.0891) return mix(0.0164, 0.0339, (x + 0.1057) / 0.0166);
+  if (x < -0.0677) return mix(0.0339, 0.0481, (x + 0.0891) / 0.0214);
+  if (x < -0.0425) return mix(0.0481, 0.0593, (x + 0.0677) / 0.0252);
+  if (x < -0.0145) return mix(0.0593, 0.0669, (x + 0.0425) / 0.0280);
+  return mix(0.0669, 0.0718, clamp((x + 0.0145) / 0.0264, 0.0, 1.0));
+}
+float rimLo(float x){
+  if (x < -0.1068) return mix(-0.0363, -0.0538, (x + 0.1160) / 0.0092);
+  if (x < -0.0917) return mix(-0.0538, -0.0658, (x + 0.1068) / 0.0151);
+  if (x < -0.0738) return mix(-0.0658, -0.0762, (x + 0.0917) / 0.0179);
+  if (x < -0.0558) return mix(-0.0762, -0.0843, (x + 0.0738) / 0.0180);
+  if (x < -0.0403) return mix(-0.0843, -0.0885, (x + 0.0558) / 0.0155);
+  if (x < -0.0262) return mix(-0.0885, -0.0908, (x + 0.0403) / 0.0141);
+  if (x < -0.0120) return mix(-0.0908, -0.0931, (x + 0.0262) / 0.0142);
+  return mix(-0.0931, -0.0942, clamp((x + 0.0120) / 0.0161, 0.0, 1.0));
+}
+float outUp(float x){
+  if (x < 0.0357) return mix(0.0996, 0.1003, (x - 0.0119) / 0.0238);
+  if (x < 0.0553) return mix(0.1003, 0.0988, (x - 0.0357) / 0.0196);
+  if (x < 0.0736) return mix(0.0988, 0.0943, (x - 0.0553) / 0.0183);
+  if (x < 0.0931) return mix(0.0943, 0.0860, (x - 0.0736) / 0.0195);
+  if (x < 0.1125) return mix(0.0860, 0.0754, (x - 0.0931) / 0.0194);
+  if (x < 0.1307) return mix(0.0754, 0.0636, (x - 0.1125) / 0.0182);
+  if (x < 0.1454) return mix(0.0636, 0.0513, (x - 0.1307) / 0.0147);
+  return mix(0.0513, 0.0351, clamp((x - 0.1454) / 0.0088, 0.0, 1.0));
+}
+float outLo(float x){
+  if (x < 0.0243) return mix(-0.0301, -0.0294, (x - 0.0041) / 0.0202);
+  if (x < 0.0434) return mix(-0.0294, -0.0277, (x - 0.0243) / 0.0191);
+  if (x < 0.0563) return mix(-0.0277, -0.0258, (x - 0.0434) / 0.0129);
+  if (x < 0.0670) return mix(-0.0258, -0.0233, (x - 0.0563) / 0.0107);
+  if (x < 0.0795) return mix(-0.0233, -0.0203, (x - 0.0670) / 0.0125);
+  if (x < 0.0930) return mix(-0.0203, -0.0162, (x - 0.0795) / 0.0135);
+  if (x < 0.1069) return mix(-0.0162, -0.0103, (x - 0.0930) / 0.0139);
+  if (x < 0.1209) return mix(-0.0103, -0.0028, (x - 0.1069) / 0.0140);
+  if (x < 0.1345) return mix(-0.0028, 0.0062, (x - 0.1209) / 0.0136);
+  if (x < 0.1461) return mix(0.0062, 0.0117, (x - 0.1345) / 0.0116);
+  if (x < 0.1540) return mix(0.0117, 0.0150, (x - 0.1461) / 0.0079);
+  return mix(0.0150, 0.0183, clamp((x - 0.1540) / 0.0030, 0.0, 1.0));
+}
+vec3 socketDeform(vec3 p){
+  if (u_skC.w <= 0.0) return p;
+  float dx = abs(p.x) - u_skC.x, dy = p.y - u_skC.y;
+  float front = smoothstep(u_skC.z - 0.10, u_skC.z - 0.03, p.z);
+  float u = (dx - 0.030) / 0.137;                 /* -1 inner corner .. +1 outer */
+  float across = pow(max(0.0, 1.0 - u * u), 0.7);
+  float lo = dy < 0.0 ? exp(-sq(max(0.0, -0.094 - dy) / u_skA.w)) : 0.0;
+  float hi = dy > 0.0 ? exp(-sq(max(0.0, dy - 0.074) / u_skA.w)) : 0.0;
+  /* outer corner raised, both lids with it: the upswept almond */
+  float tilt = smoothstep(-0.2, 1.0, u) * (1.0 - smoothstep(1.1, 1.6, u))
+             * exp(-sq(dy / (0.09 + u_skA.w)));
+  vec3 q = p;
+  q.y += front * (u_skA.x * across * lo - u_skA.y * across * hi + u_skA.z * tilt);
+  if (u_skS.x > 0.0) {
+    float R = u_skS.y, Up = 0.099;
+    float line = -0.036 + 0.019 * (clamp(u, -1.0, 1.0) + 1.0) * 0.5;   /* corner line */
+    float h = dy - line, U = skUp(u), Lo = skLo(u);
+    float dU = R * (1.0 - U / Up);                 /* upper: corners rise, peak stays */
+    float dL = (2.0 * R - (U + dU)) - Lo;          /* lower: the upper, mirrored     */
+    float wU = exp(-sq(max(0.0, h - U) / u_skA.w)), wL = exp(-sq(max(0.0, Lo - h) / u_skA.w));
+    float d = h >= 0.0 ? dU * wU : dL * wL;
+    /* past the corners the skin follows the corner's rise, fading out */
+    float past = max(0.0, abs(u) - 1.0);           /* not "out": a GLSL keyword */
+    d = mix(d, R * exp(-sq(h / 0.10)), smoothstep(0.0, 0.05, past)) * exp(-sq(past / 0.35));
+    q.y += front * u_skS.x * d;
+  }
+  if (u_skI.x > 0.0 && dx < u_skI.z) {
+    float A = u_skI.z, END = -0.116, LIN = A + u_skI.y;
+    float dxc = max(END, dx), beyond = dxc - dx;     /* past the cap, onto the nose */
+    float au = rimUp(dxc), al = rimLo(dxc);
+    float col = A + (dxc - A) * LIN / (A - END);     /* where this column goes      */
+    float dxo = A + (A - col) * (0.157 - A) / LIN;   /* its twin on the outer side  */
+    float ln = -0.036 + 0.019 * (clamp((col - 0.030) / 0.137, -1.0, 1.0) + 1.0) * 0.5;
+    float tu = ln + outUp(dxo), tl = ln + outLo(dxo);
+    float wv, dyp;
+    if (dy > au)      { wv = exp(-sq((dy - au) / u_skA.w)); dyp = dy + (tu - au) * wv; }
+    else if (dy < al) { wv = exp(-sq((al - dy) / u_skA.w)); dyp = dy + (tl - al) * wv; }
+    else              { wv = 1.0; dyp = tl + (dy - al) * (tu - tl) / max(au - al, 1e-4); }
+    float fade = exp(-sq(beyond / 0.06));
+    float bl = u_skI.x * smoothstep(A, A - 0.03, dx);   /* hand over from the pass above */
+    q.y = mix(q.y, p.y + front * (dyp - dy) * fade, bl);
+    q.x += sign(p.x) * front * bl * (col - dxc) * wv * fade;
+  }
+  return q;
+}
 `;
 const VS=`attribute vec3 a_pos; attribute float a_jaw;
 uniform mat4 u_mvp; uniform float u_jaw,u_hingeY,u_hingeZ,u_point;
 varying float v_depth;
 ${MOUTH_GLSL}
 void main(){
-  float g_, r_, d_; vec3 p=mouthDeform(a_pos, g_, r_, d_); float ja=u_jaw*a_jaw;
+  float g_, r_, d_; vec3 p=socketDeform(mouthDeform(a_pos, g_, r_, d_)); float ja=u_jaw*a_jaw;
   vec3 piv=vec3(0.0,u_hingeY,u_hingeZ); vec3 r=p-piv;
   float c=cos(ja), s=sin(ja);
   r=vec3(r.x, c*r.y - s*r.z, s*r.y + c*r.z);
@@ -1601,7 +1744,7 @@ varying vec3 v_n; varying float v_y; varying vec3 v_p; varying float v_gap, v_mr
 ${MOUTH_GLSL}${HAIR_GLSL}
 vec3 jr(vec3 p,float w){ float ja=u_jaw*w; vec3 pv=vec3(0.0,u_hingeY,u_hingeZ); vec3 r=p-pv; float c=cos(ja),s=sin(ja); return pv+vec3(r.x,c*r.y-s*r.z,s*r.y+c*r.z); }
 vec3 jn(vec3 n,float w){ float ja=u_jaw*w; float c=cos(ja),s=sin(ja); return vec3(n.x,c*n.y-s*n.z,s*n.y+c*n.z); }
-void main(){ m_ny = a_nrm.y; vec3 pm=mouthDeform(a_pos, v_gap, v_mreg, v_mdy);
+void main(){ m_ny = a_nrm.y; vec3 pm=socketDeform(mouthDeform(a_pos, v_gap, v_mreg, v_mdy));
   /* in the crease the lips interleave in height: there the jaw follows the
      same upper/lower split as the lips (m_below), or the lips tear */
   float jw = mix(a_jaw, m_below, (1.0 - smoothstep(0.010, 0.016, abs(a_pos.y - u_mA.x))) * (1.0 - smoothstep(0.03, 0.12, abs(a_pos.x))) * m_front(a_pos));
@@ -2423,7 +2566,7 @@ window.setLidShade = function(x){ LID_SHADE = x; };
 /* half-width of the lid opening. Near the iris rim (0.49) the lids hug the iris;
    toward 1.0 they flatten out and white reopens above and below. */
 window.setLidWidth = function(w){ LID_W = w; };
-const EYE_BUILD = '2026-09-18j';
+const EYE_BUILD = '2026-11-28d';
 console.log('[EYE_BUILD]', EYE_BUILD, '| IRIS_DEG =', IRIS_DEG,
             '| EB.ex/ey =', EB.ex + '/' + EB.ey, '| sclera', SCLERA_SHADE, '| lid', LID);
 const EYE_VS=`attribute vec3 a_dir; uniform mat4 u_mvp; uniform vec3 u_center,u_esc; uniform float u_r;
@@ -2648,8 +2791,11 @@ function renderHead(dt){
   }
   gazeX+=(gazeTX-gazeX)*Math.min(1,3*dt); gazeY+=(gazeTY-gazeY)*Math.min(1,3*dt);
 
-  const yaw=Math.sin(T*0.22)*0.20+gazeX*0.12+(modelReady?MODEL_YAW:0);
-  const pitch=Math.sin(T*0.18)*0.07+gazeY*0.08-0.03;
+  /* window._still = [yaw, pitch] holds the head still (front: [0, -0.03]), so
+     two versions of a tweak can be compared shot for shot. Dev only. */
+  const _st=window._still;
+  const yaw=_st ? _st[0]+(modelReady?MODEL_YAW:0) : Math.sin(T*0.22)*0.20+gazeX*0.12+(modelReady?MODEL_YAW:0);
+  const pitch=_st ? _st[1] : Math.sin(T*0.18)*0.07+gazeY*0.08-0.03;
   /* The jaw carries most of an open vowel; a spread "i"/"e" opens less at the
      jaw and more at the lips, and "f"/"v" barely parts it. */
   const _jo=_mouthFreeze ? _mouthFreeze[0] : jawOpen, _jw=_mouthFreeze ? _mouthFreeze[1] : mouthWide;
