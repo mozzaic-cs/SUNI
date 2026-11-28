@@ -1241,7 +1241,7 @@ window.MOUTH = MOUTH;
    lid on the upper, raise lifts both corners; corner (0..1) rebuilds the inner
    end as the outer one reflected, tip is how far toward the nose it reaches.
    Live: SOCKET.tip = 0.135. */
-const SOCKET = { on:1, lo:0.0, up:0.0, tilt:0.0, fall:0.06, sym:1, raise:0.035, corner:1, tip:0.128 };
+const SOCKET = { on:1, lo:0.0, up:0.0, tilt:0.0, fall:0.06, sym:1, raise:0.035, slim:0.22, corner:1, tip:0.128 };
 window.SOCKET = SOCKET;
 const _mouthLocs = { wire:null, solid:null };
 let mouthWide = 0, mouthFV = 0, _mouthFreeze = null;
@@ -1264,7 +1264,7 @@ function _mouthSet(L){
     const on = (SOCKET.on && eyeBaseL) ? 1 : 0;
     gl.uniform4f(L.skC, on ? Math.abs(eyeBaseL[0]) : 0, on ? eyeBaseL[1] : 0, on ? eyeBaseL[2] : 0, on);
     gl.uniform4f(L.skA, SOCKET.lo, SOCKET.up, SOCKET.tilt, SOCKET.fall);
-    if (L.skS) gl.uniform4f(L.skS, SOCKET.sym, SOCKET.raise, 0, 0);
+    if (L.skS) gl.uniform4f(L.skS, SOCKET.sym, SOCKET.raise, SOCKET.slim, 0);
     if (L.skI) gl.uniform4f(L.skI, SOCKET.corner, SOCKET.tip, 0.02, 0);
   }
   /* The crease line where the lips meet fades in and out over ~0.3s: judged
@@ -1624,6 +1624,20 @@ vec3 socketDeform(vec3 p){
     float bl = u_skI.x * smoothstep(A, A - 0.03, dx);   /* hand over from the pass above */
     q.y = mix(q.y, p.y + front * (dyp - dy) * fade, bl);
     q.x += sign(p.x) * front * bl * (col - dxc) * wv * fade;
+  }
+  /* slim (u_skS.z, 0..1): both lids close toward the mirror line by the same
+     fraction, so the opening gets longer for its height without changing its
+     curves (moving each lid on its own, lo/up, bent them into a diamond). The
+     half-height comes from the upper lid's fit after the symmetry pass; skin
+     past a lid follows it and fades, so the movement is continuous. */
+  if (u_skS.z > 0.0) {
+    float uc2 = clamp(u, -1.0, 1.0), U2 = skUp(u);
+    float c = -0.036 + 0.019 * (uc2 + 1.0) * 0.5 + u_skS.y * u_skS.x;
+    float hh = max(0.0, U2 + u_skS.y * (1.0 - U2 / 0.099) - u_skS.y);
+    float y = dy + (q.y - p.y), r = abs(y - c);
+    float d = r <= hh ? r : hh * exp(-sq((r - hh) / u_skA.w));
+    float pst = max(0.0, abs(u) - 1.0);
+    q.y -= front * u_skS.z * sign(y - c) * d * exp(-sq(pst / 0.35));
   }
   return q;
 }
@@ -2521,7 +2535,11 @@ function eyeGrow(x){ return EYE_SCALE_FROM + (1 - EYE_SCALE_FROM) * easeOutBack(
    Everything below is a FRACTION of R, so this one knob moves pupil, limbal ring
    and glow together and the proportions stay coherent at any size.
    Live: window.setIris(deg) — same pattern as setEyes/setEyeCut. */
-let IRIS_DEG = 29.5;
+/* 2026-11-28: 25, with the opening 22% slimmer (SOCKET.slim). At 29.5 the
+   iris was ~0.64 of the opening's width (a real eye ~0.40, the owner's
+   reference photo ~0.44) in a 2:1 opening (real ~3:1). The fix was mostly the
+   opening's height; the smaller iris keeps the lids cropping it top and bottom. */
+let IRIS_DEG = 25;
 window.setIris = function(deg){ IRIS_DEG = deg; };
 /* Build marker — same purpose as STT_BUILD on the voice path: it separates "the
    change didn't work" from "the change never loaded", which is otherwise
@@ -2566,7 +2584,7 @@ window.setLidShade = function(x){ LID_SHADE = x; };
 /* half-width of the lid opening. Near the iris rim (0.49) the lids hug the iris;
    toward 1.0 they flatten out and white reopens above and below. */
 window.setLidWidth = function(w){ LID_W = w; };
-const EYE_BUILD = '2026-11-28d';
+const EYE_BUILD = '2026-11-28e';
 console.log('[EYE_BUILD]', EYE_BUILD, '| IRIS_DEG =', IRIS_DEG,
             '| EB.ex/ey =', EB.ex + '/' + EB.ey, '| sclera', SCLERA_SHADE, '| lid', LID);
 const EYE_VS=`attribute vec3 a_dir; uniform mat4 u_mvp; uniform vec3 u_center,u_esc; uniform float u_r;
