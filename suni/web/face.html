@@ -5778,9 +5778,35 @@ if (SR) {
 
    The audio goes to SUNI and nowhere else, which is the other half of the
    point: the browser path ships your microphone to Google.                  */
-let _sttRec = null, _sttChunks = [], _sttStream = null, _sttBusy = false;
+let _sttSilenceMs = 2500;   /* silence_ms, as the browser path uses */
+let _sttRec = null, _sttChunks = [], _sttStream = null, _sttBusy = false, _sttVadStop = null;
 
-async function _sttStart() {
+/* Ends a click- or wake-started recording when the speaker stops: started by
+   "hey SUNI" there is no second click coming, so it recorded until somebody
+   clicked again. Speech is level above the room's (measured in the first
+   0.3 s); done = silence_ms (2.5 s) quiet after speech, 7 s with none, or 30 s in all. */
+function _sttVad(stream, done) {
+  let ctx, timer, t0 = performance.now(), floor = 0, n = 0, spoke = false, quiet = 0;
+  try {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const an = ctx.createAnalyser(); an.fftSize = 1024;
+    ctx.createMediaStreamSource(stream).connect(an);
+    const buf = new Float32Array(an.fftSize);
+    timer = setInterval(() => {
+      an.getFloatTimeDomainData(buf);
+      let e = 0; for (let i = 0; i < buf.length; i++) e += buf[i] * buf[i];
+      const rms = Math.sqrt(e / buf.length), t = performance.now() - t0;
+      if (t < 300) { floor += rms; n++; return; }
+      const thr = Math.max(0.012, 3 * floor / Math.max(1, n));
+      if (rms > thr) { spoke = true; quiet = 0; } else quiet += 100;
+      if ((spoke && quiet >= _sttSilenceMs) || (!spoke && t > 7000) || t > 30000) { stop(); done(); }
+    }, 100);
+  } catch (err) { console.warn('[STT] silence watch:', err); }
+  function stop() { clearInterval(timer); try { ctx && ctx.close(); } catch (e) {} ctx = null; }
+  return stop;
+}
+
+async function _sttStart(auto) {
   if (_sttRec || _sttBusy) return;
   try {
     if (!_sttStream) {
@@ -5790,6 +5816,7 @@ async function _sttStart() {
     _sttRec = new MediaRecorder(_sttStream);
     _sttRec.ondataavailable = ev => { if (ev.data && ev.data.size) _sttChunks.push(ev.data); };
     _sttRec.start();
+    if (auto) _sttVadStop = _sttVad(_sttStream, () => { _sttVadStop = null; _sttStop(); });
     micBtn.classList.add('listening');
     inputEl.placeholder = 'Listening… ' + STT_SERVER_BUILD;
   } catch (err) {
@@ -5800,6 +5827,7 @@ async function _sttStart() {
 }
 
 async function _sttStop() {
+  if (_sttVadStop) { _sttVadStop(); _sttVadStop = null; }
   const rec = _sttRec;
   if (!rec) return;
   _sttRec = null;
@@ -5832,8 +5860,9 @@ async function _sttStop() {
 const STT_SERVER_BUILD = 'stt-server-v1';
 
 _apiFetch('/api/config').then(r => r.json()).then(cfg => {
-  const backend = String(cfg.stt_backend || 'browser').toLowerCase();
+  const backend = String(cfg.stt_effective || cfg.stt_backend || 'browser').toLowerCase();
   if (backend === 'browser') return;
+  if (cfg.silence_ms) _sttSilenceMs = cfg.silence_ms;
   console.log('[STT_SERVER]', STT_SERVER_BUILD, '— taking the microphone,',
               'backend =', backend);
   // Replacing the element drops every listener the Web Speech path attached,
@@ -5844,7 +5873,7 @@ _apiFetch('/api/config').then(r => r.json()).then(cfg => {
   const mic = document.getElementById('mic-btn');
   mic.disabled = false;
   mic.title = 'Hold space, or click to start and stop';
-  mic.addEventListener('click', () => (_sttRec ? _sttStop() : _sttStart()));
+  mic.addEventListener('click', () => (_sttRec ? _sttStop() : _sttStart(true)));
 
   let down = false;
   window.addEventListener('keydown', e => {

@@ -1351,12 +1351,41 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let _recognition = null, _listening = false, _silenceMs = 2500;
 
 // Active STT path is chosen by config: 'whisper' = server-side, else browser.
-function _sttMode() { return _globalConfig.stt_backend === 'whisper' ? 'whisper' : 'browser'; }
+// stt_effective: what the server can actually do ('local' is server-side too).
+function _sttMode() {
+  const b = String(_globalConfig.stt_effective || _globalConfig.stt_backend || 'browser');
+  return b === 'browser' ? 'browser' : 'whisper';
+}
+/* Ends a click- or wake-started recording when the speaker stops: started by
+   "hey SUNI" there is no second click coming, so it recorded until somebody
+   clicked again. Speech is level above the room's (measured in the first
+   0.3 s); done = silence_ms (2.5 s) quiet after speech, 7 s with none, or 30 s in all. */
+function _sttVad(stream, done) {
+  let ctx, timer, t0 = performance.now(), floor = 0, n = 0, spoke = false, quiet = 0;
+  try {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const an = ctx.createAnalyser(); an.fftSize = 1024;
+    ctx.createMediaStreamSource(stream).connect(an);
+    const buf = new Float32Array(an.fftSize);
+    timer = setInterval(() => {
+      an.getFloatTimeDomainData(buf);
+      let e = 0; for (let i = 0; i < buf.length; i++) e += buf[i] * buf[i];
+      const rms = Math.sqrt(e / buf.length), t = performance.now() - t0;
+      if (t < 300) { floor += rms; n++; return; }
+      const thr = Math.max(0.012, 3 * floor / Math.max(1, n));
+      if (rms > thr) { spoke = true; quiet = 0; } else quiet += 100;
+      if ((spoke && quiet >= _silenceMs) || (!spoke && t > 7000) || t > 30000) { stop(); done(); }
+    }, 100);
+  } catch (err) { console.warn('[STT] silence watch:', err); }
+  function stop() { clearInterval(timer); try { ctx && ctx.close(); } catch (e) {} ctx = null; }
+  return stop;
+}
+
 
 // ── Server-side Whisper: push-to-talk (click to start, click to stop) ──
 // No interim results / silence auto-stop (MediaRecorder gives neither); the
 // transcript is placed in the input for REVIEW and never auto-sent.
-let _mediaRec = null, _recChunks = [], _recording = false;
+let _mediaRec = null, _recChunks = [], _recording = false, _vadStop = null;
 const _whisperSupported = !!(navigator.mediaDevices && window.MediaRecorder);
 let _webSpeechToggle = null;
 
@@ -1367,6 +1396,7 @@ async function _whisperStart() {
     _mediaRec = new MediaRecorder(stream);
     _mediaRec.ondataavailable = e => { if (e.data && e.data.size) _recChunks.push(e.data); };
     _mediaRec.onstop = async () => {
+      if (_vadStop) { _vadStop(); _vadStop = null; }
       stream.getTracks().forEach(tr => tr.stop());
       _micBtn.classList.remove('mic-on');
       const blob = new Blob(_recChunks, { type: (_mediaRec && _mediaRec.mimeType) || 'audio/webm' });
@@ -1392,6 +1422,7 @@ async function _whisperStart() {
     };
     _mediaRec.start();
     _recording = true;
+    _vadStop = _sttVad(stream, () => { _vadStop = null; if (_recording) _whisperToggle(); });
     _micBtn.classList.add('mic-on');
     _inputEl2.placeholder = 'Recording… click mic to stop';
   } catch (err) {

@@ -4663,6 +4663,15 @@ def create_app() -> FastAPI:
                      "has_key": bool(str(e.get("api_key", "")).strip())}
                     for e in cfg[_lk] if isinstance(e, dict)
                 ]
+        # What the pages should actually use. stt_backend "whisper" with no
+        # URL (this box, Oct-Nov 2026) took the microphone over and failed
+        # every recording with "I could not transcribe that"; a server path
+        # that is not usable is the browser's recogniser instead.
+        try:
+            from .. import stt as _stt
+            cfg["stt_effective"] = _stt.backend() if _stt.enabled() else "browser"
+        except Exception:      # noqa: BLE001
+            cfg["stt_effective"] = "browser"
         return JSONResponse(cfg)
 
     # Admin only. It was any signed-in user, so a "standard" account could

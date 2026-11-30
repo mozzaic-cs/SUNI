@@ -1206,6 +1206,7 @@ input,textarea{caret-color:var(--cyan)}
           <label data-i18n="admin.lbl_stt_backend">Speech-to-text backend</label>
           <select name="stt_backend">
             <option value="browser" data-i18n="admin.opt_tts_browser">Browser (Web Speech API — audio → Google)</option>
+            <option value="local" data-i18n="admin.opt_stt_local">On this server (faster-whisper, no endpoint needed)</option>
             <option value="whisper" data-i18n="admin.opt_stt_whisper">Server-side Whisper (audio stays in your infra)</option>
           </select>
           <div class="field-hint" data-i18n-html="admin.hint_stt">Server-side Whisper keeps microphone audio inside your infrastructure (privacy/enterprise) and works offline. Push-to-talk (click to start/stop); transcript fills the box for review before sending. <b>Needs a running whisper server; audio format compatibility should be validated against it.</b></div>
